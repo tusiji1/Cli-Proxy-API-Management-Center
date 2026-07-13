@@ -12,6 +12,7 @@ import iconQwen from '@/assets/icons/qwen.svg';
 import iconVertex from '@/assets/icons/vertex.svg';
 import type { AuthFileItem } from '@/types';
 import { normalizeOAuthProviderKey } from '@/utils/providerKeys';
+import { normalizeUsageTotal } from '@/utils/recentRequests';
 import { parseTimestamp } from '@/utils/timestamp';
 
 export type ThemeColors = { bg: string; text: string; border?: string };
@@ -172,6 +173,53 @@ export const getAuthFileStatusMessage = (file: AuthFileItem): string => {
 
 export const hasAuthFileStatusMessage = (file: AuthFileItem): boolean =>
   getAuthFileStatusMessage(file).length > 0;
+
+/** Extract a machine-readable error code from auth-file status_message (JSON or plain). */
+export const parseAuthFileStatusErrorCode = (message: string): string | null => {
+  const trimmed = message.trim();
+  if (!trimmed) return null;
+
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const candidates = [parsed.code, parsed.error_code, parsed.errorCode, parsed.type];
+      for (const candidate of candidates) {
+        if (typeof candidate === 'string') {
+          const code = candidate.trim();
+          if (code) return code;
+        }
+      }
+    } catch {
+      // fall through to regex / plain heuristics
+    }
+  }
+
+  const codeMatch =
+    trimmed.match(/["']?code["']?\s*[:=]\s*["']([^"']+)["']/i) ??
+    trimmed.match(/\bcode\s*[:=]\s*([a-z0-9_.-]+)/i);
+  if (codeMatch?.[1]) {
+    const code = codeMatch[1].trim();
+    if (code) return code;
+  }
+
+  return null;
+};
+
+export const getAuthFileStatusErrorCode = (file: AuthFileItem): string | null => {
+  const direct = file['error_code'] ?? file.errorCode ?? file['status_code'] ?? file.statusCode;
+  if (typeof direct === 'string') {
+    const code = direct.trim();
+    if (code) return code;
+  }
+  return parseAuthFileStatusErrorCode(getAuthFileStatusMessage(file));
+};
+
+/** 0 success + multiple failures (lifetime counters on the auth file). */
+export const isZeroSuccessMultipleFailures = (file: AuthFileItem): boolean => {
+  const success = normalizeUsageTotal(file.success);
+  const failure = normalizeUsageTotal(file.failed);
+  return success === 0 && failure >= 2;
+};
 
 export const getTypeLabel = (t: TFunction, type: string): string => {
   const providerKey = normalizeProviderKey(type);

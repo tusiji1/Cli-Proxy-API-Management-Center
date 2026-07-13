@@ -34,8 +34,10 @@ import {
   getAuthFileIcon,
   getTypeColor,
   getTypeLabel,
+  getAuthFileStatusErrorCode,
   hasAuthFileStatusMessage,
   isRuntimeOnlyAuthFile,
+  isZeroSuccessMultipleFailures,
   normalizeProviderKey,
   parsePriorityValue,
   type QuotaProviderType,
@@ -104,6 +106,8 @@ export function AuthFilesPage() {
 
   const [filter, setFilter] = useState<'all' | string>('all');
   const [statusFilterMode, setStatusFilterMode] = useState<AuthFilesStatusFilterMode>('all');
+  const [errorCodeFilter, setErrorCodeFilter] = useState('');
+  const [zeroSuccessMultiFail, setZeroSuccessMultiFail] = useState(false);
   const [compactMode, setCompactMode] = useState(false);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -256,6 +260,12 @@ export function AuthFilesPage() {
       if (isAuthFilesSortMode(persisted.sortMode)) {
         setSortMode(persisted.sortMode);
       }
+      if (typeof persisted.errorCodeFilter === 'string') {
+        setErrorCodeFilter(persisted.errorCodeFilter.trim());
+      }
+      if (typeof persisted.zeroSuccessMultiFail === 'boolean') {
+        setZeroSuccessMultiFail(persisted.zeroSuccessMultiFail);
+      }
     }
 
     setUiStateHydrated(true);
@@ -269,6 +279,8 @@ export function AuthFilesPage() {
       statusFilterMode,
       problemOnly,
       disabledOnly,
+      errorCodeFilter,
+      zeroSuccessMultiFail,
       compactMode,
       search,
       page,
@@ -281,12 +293,14 @@ export function AuthFilesPage() {
   }, [
     compactMode,
     disabledOnly,
+    errorCodeFilter,
     filter,
     page,
     pageSize,
     pageSizeByMode,
     problemOnly,
     search,
+    zeroSuccessMultiFail,
     sortMode,
     statusFilterMode,
     uiStateHydrated,
@@ -355,6 +369,16 @@ export function AuthFilesPage() {
     setPage(1);
   }, []);
 
+  const handleErrorCodeFilterChange = useCallback((code: string) => {
+    setErrorCodeFilter((prev) => (prev === code ? '' : code));
+    setPage(1);
+  }, []);
+
+  const handleZeroSuccessMultiFailToggle = useCallback(() => {
+    setZeroSuccessMultiFail((prev) => !prev);
+    setPage(1);
+  }, []);
+
   const handleHeaderRefresh = useCallback(async () => {
     await Promise.all([loadFiles(), loadExcluded(), loadModelAlias()]);
   }, [loadFiles, loadExcluded, loadModelAlias]);
@@ -390,10 +414,52 @@ export function AuthFilesPage() {
         if (enabledOnly && file.disabled === true) return false;
         if (disabledOnly && file.disabled !== true) return false;
         if (problemOnly && !hasAuthFileStatusMessage(file)) return false;
+        if (zeroSuccessMultiFail && !isZeroSuccessMultipleFailures(file)) return false;
+        if (errorCodeFilter) {
+          const code = getAuthFileStatusErrorCode(file);
+          if (code !== errorCodeFilter) return false;
+        }
         return true;
       }),
-    [disabledOnly, enabledOnly, files, problemOnly]
+    [disabledOnly, enabledOnly, errorCodeFilter, files, problemOnly, zeroSuccessMultiFail]
   );
+
+  const errorCodeOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    files.forEach((file) => {
+      if (enabledOnly && file.disabled === true) return;
+      if (disabledOnly && file.disabled !== true) return;
+      if (problemOnly && !hasAuthFileStatusMessage(file)) return;
+      if (zeroSuccessMultiFail && !isZeroSuccessMultipleFailures(file)) return;
+      const code = getAuthFileStatusErrorCode(file);
+      if (!code) return;
+      counts.set(code, (counts.get(code) ?? 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([code, count]) => ({ code, count }));
+  }, [disabledOnly, enabledOnly, files, problemOnly, zeroSuccessMultiFail]);
+
+  const zeroSuccessMultiFailCount = useMemo(
+    () =>
+      files.filter((file) => {
+        if (enabledOnly && file.disabled === true) return false;
+        if (disabledOnly && file.disabled !== true) return false;
+        if (problemOnly && !hasAuthFileStatusMessage(file)) return false;
+        if (errorCodeFilter) {
+          const code = getAuthFileStatusErrorCode(file);
+          if (code !== errorCodeFilter) return false;
+        }
+        return isZeroSuccessMultipleFailures(file);
+      }).length,
+    [disabledOnly, enabledOnly, errorCodeFilter, files, problemOnly]
+  );
+
+  useEffect(() => {
+    if (!errorCodeFilter) return;
+    if (errorCodeOptions.some((item) => item.code === errorCodeFilter)) return;
+    setErrorCodeFilter('');
+  }, [errorCodeFilter, errorCodeOptions]);
 
   const statusFilterOptions = useMemo(
     () =>
@@ -809,6 +875,62 @@ export function AuthFilesPage() {
                   />
                 </div>
               </div>
+
+              {(errorCodeOptions.length > 0 || zeroSuccessMultiFailCount > 0 || zeroSuccessMultiFail) && (
+                <div className={styles.advancedFilterRow}>
+                  {(errorCodeOptions.length > 0 || errorCodeFilter) && (
+                    <div className={styles.advancedFilterGroup}>
+                      <span className={styles.advancedFilterLabel}>
+                        {t('auth_files.error_code_filter_label')}
+                      </span>
+                      <div className={styles.advancedFilterChips}>
+                        <button
+                          type="button"
+                          className={`${styles.advancedFilterChip} ${!errorCodeFilter ? styles.advancedFilterChipActive : ''}`}
+                          onClick={() => {
+                            setErrorCodeFilter('');
+                            setPage(1);
+                          }}
+                        >
+                          {t('auth_files.error_code_filter_all')}
+                        </button>
+                        {errorCodeOptions.map(({ code, count }) => (
+                          <button
+                            key={code}
+                            type="button"
+                            className={`${styles.advancedFilterChip} ${errorCodeFilter === code ? styles.advancedFilterChipActive : ''}`}
+                            title={code}
+                            onClick={() => handleErrorCodeFilterChange(code)}
+                          >
+                            <span className={styles.advancedFilterChipCode}>{code}</span>
+                            <span className={styles.advancedFilterChipCount}>{count}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className={styles.advancedFilterGroup}>
+                    <span className={styles.advancedFilterLabel}>
+                      {t('auth_files.usage_filter_label')}
+                    </span>
+                    <div className={styles.advancedFilterChips}>
+                      <button
+                        type="button"
+                        className={`${styles.advancedFilterChip} ${zeroSuccessMultiFail ? styles.advancedFilterChipActive : ''}`}
+                        onClick={handleZeroSuccessMultiFailToggle}
+                        aria-pressed={zeroSuccessMultiFail}
+                        title={t('auth_files.zero_success_multi_fail_hint')}
+                      >
+                        <span>{t('auth_files.zero_success_multi_fail')}</span>
+                        <span className={styles.advancedFilterChipCount}>
+                          {zeroSuccessMultiFailCount}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             {loading ? (

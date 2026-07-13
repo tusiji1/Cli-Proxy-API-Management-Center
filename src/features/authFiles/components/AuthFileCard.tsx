@@ -24,6 +24,7 @@ import {
   QUOTA_PROVIDER_TYPES,
   formatModified,
   getAuthFileIcon,
+  getAuthFileStatusErrorCode,
   getAuthFileStatusMessage,
   getTypeColor,
   getTypeLabel,
@@ -120,6 +121,7 @@ export function AuthFileCard(props: AuthFileCardProps) {
     (authIndexKey && statusBarCache.get(authIndexKey)) ||
     statusBarDataFromRecentRequests(recentBuckets);
   const rawStatusMessage = getAuthFileStatusMessage(file);
+  const statusErrorCode = getAuthFileStatusErrorCode(file);
   const hasStatusWarning =
     Boolean(rawStatusMessage) && !HEALTHY_STATUS_MESSAGES.has(rawStatusMessage.toLowerCase());
 
@@ -226,7 +228,14 @@ export function AuthFileCard(props: AuthFileCardProps) {
           {rawStatusMessage && hasStatusWarning && (
             <div className={styles.healthStatusMessage} title={rawStatusMessage}>
               <IconInfo className={styles.messageIcon} size={14} />
-              <span>{rawStatusMessage}</span>
+              <div className={styles.healthStatusMessageBody}>
+                {statusErrorCode && (
+                  <span className={styles.errorCodeBadge} title={statusErrorCode}>
+                    {statusErrorCode}
+                  </span>
+                )}
+                <span className={styles.healthStatusMessageText}>{rawStatusMessage}</span>
+              </div>
             </div>
           )}
 

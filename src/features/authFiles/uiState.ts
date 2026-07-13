@@ -14,6 +14,10 @@ export type AuthFilesUiState = {
   problemOnly?: boolean;
   disabledOnly?: boolean;
   statusFilterMode?: AuthFilesStatusFilterMode;
+  /** Filter by status_message error code (e.g. permission-denied). Empty = all codes. */
+  errorCodeFilter?: string;
+  /** 0 success + multiple failures */
+  zeroSuccessMultiFail?: boolean;
   compactMode?: boolean;
   search?: string;
   page?: number;
